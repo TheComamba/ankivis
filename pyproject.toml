@@ -33,6 +33,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+    # Only for tests that build a real collection; ankivis itself does not use it.
+    "anki>=25.2",
     "pytest>=9",
     "pytest-cov>=7",
     "ruff>=0.6",
