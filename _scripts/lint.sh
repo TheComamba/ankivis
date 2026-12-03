@@ -21,8 +21,11 @@ ensure_venv
 cd "$ROOT_DIR"
 
 if [[ "$fix" == true ]]; then
-    "$VENV_PYTHON" -m ruff check --fix .
+    # Reformat even if unfixable lint errors remain, but still report them via the exit code.
+    status=0
+    "$VENV_PYTHON" -m ruff check --fix . || status=$?
     "$VENV_PYTHON" -m ruff format .
+    exit "$status"
 else
     "$VENV_PYTHON" -m ruff check .
     "$VENV_PYTHON" -m ruff format --check .
