@@ -6,6 +6,7 @@
 # review history up to 2024-12-03) and will most likely fail for anyone else.
 # To render your own data, use `_scripts/run.sh export ...` instead.
 #
+# Cards created after a frame's day are shaded grey (--shade-not-created).
 # The daily frames are rendered into a temporary folder that is removed afterwards.
 # Extra arguments (e.g. --profile NAME or --collection PATH) are passed on to the export command.
 #
@@ -30,5 +31,6 @@ ensure_venv
 FRAMES_DIR="$(mktemp -d)"
 trap 'rm -rf "$FRAMES_DIR"' EXIT
 
-"$VENV_PYTHON" -m ankivis export --deck "$DECK" --out "$FRAMES_DIR" --until "$UNTIL" --size "$SIZE" "$@"
+"$VENV_PYTHON" -m ankivis export --deck "$DECK" --out "$FRAMES_DIR" --until "$UNTIL" --size "$SIZE" \
+    --shade-not-created "$@"
 "$VENV_PYTHON" -m ankivis video --in "$FRAMES_DIR" --out "$GIF" --until "$UNTIL" --fps "$FPS"

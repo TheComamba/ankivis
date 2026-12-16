@@ -13,11 +13,13 @@ from ankivis.chart import (
     FIGSIZE,
     LEGEND_ENTRIES,
     MIN_SIZE,
+    NOT_CREATED,
+    NOT_CREATED_LABEL,
     build_figure,
     pie_segments,
     render_pie,
 )
-from ankivis.colors import interval_color
+from ankivis.colors import NOT_CREATED_COLOR, interval_color
 
 DAY = date(2024, 3, 10)
 WIDTH, HEIGHT = round(FIGSIZE[0] * DPI), round(FIGSIZE[1] * DPI)
@@ -144,3 +146,64 @@ def test_render_rejects_too_small_size(tmp_path, size):
     with pytest.raises(ValueError, match="at least"):
         render_pie({1: 1.0}, DAY, tmp_path / "day.png", size=size)
     assert not (tmp_path / "day.png").exists()
+
+
+# --- cards that were not created yet -----------------------------------------------------
+
+
+def _title_text(fig) -> str:
+    return fig.texts[0].get_text()
+
+
+def test_not_created_cards_count_as_unlearned():
+    intervals = {1: 5.0, 2: None}
+    assert pie_segments(intervals, not_created=3) == [(5.0, 1), (None, 4)]
+
+
+def test_not_created_cards_alone_form_unlearned_segment():
+    assert pie_segments({1: 5.0}, not_created=2) == [(5.0, 1), (None, 2)]
+
+
+def test_shaded_not_created_cards_get_own_segment():
+    intervals = {1: 5.0, 2: None}
+    assert pie_segments(intervals, 3, shade_not_created=True) == [
+        (5.0, 1),
+        (None, 1),
+        (NOT_CREATED, 3),
+    ]
+
+
+def test_shading_without_missing_cards_adds_no_segment():
+    assert pie_segments({1: 5.0}, 0, shade_not_created=True) == [(5.0, 1)]
+
+
+def test_title_counts_not_created_cards():
+    fig = build_figure({1: 5.0, 2: None}, DAY, not_created=2)
+    assert "4 cards, 1 learned (25%)" in _title_text(fig)
+
+
+def test_shaded_wedge_is_grey_and_proportional():
+    fig = build_figure({1: 5.0}, DAY, not_created=3, shade_not_created=True)
+    found = wedges(fig)
+    assert [wedge_span(w) for w in found] == pytest.approx([90.0, 270.0])
+    assert found[1].get_facecolor() == pytest.approx(NOT_CREATED_COLOR)
+
+
+def test_unshaded_not_created_cards_are_transparent():
+    fig = build_figure({1: 5.0}, DAY, not_created=3)
+    found = wedges(fig)
+    assert found[1].get_facecolor() == pytest.approx(interval_color(None))
+
+
+def test_legend_mentions_not_created_only_when_shaded():
+    def labels(fig):
+        return [t.get_text() for t in fig.legends[0].get_texts()]
+
+    assert NOT_CREATED_LABEL not in labels(build_figure({1: 5.0}, DAY, not_created=1))
+    shaded = build_figure({1: 5.0}, DAY, not_created=1, shade_not_created=True)
+    assert labels(shaded)[-1] == NOT_CREATED_LABEL
+
+
+def test_render_with_shading(tmp_path):
+    path = render_pie({1: 5.0}, DAY, tmp_path / "x.png", not_created=3, shade_not_created=True)
+    assert matplotlib.image.imread(path).shape == (DEFAULT_SIZE, DEFAULT_SIZE, 4)

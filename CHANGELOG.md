@@ -7,6 +7,20 @@ the command line interface (commands, options and their defaults) is the public 
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-16
+
+### Changed
+- **Breaking:** `chart` and `export` now count all cards that are in the deck now by default
+  (`--total deck`), so cards created after the shown day count as unlearned. The previous
+  behaviour, counting only the cards created by then, is available as `--total created`.
+- `export` records `--total`, `--shade-not-created` and, for `--total deck`, the deck's card
+  count in `.ankivis-export.json`, and stops if they differ from the existing images. Images
+  exported by 1.0 count as `--total created`.
+
+### Added
+- `--shade-not-created` for `chart` and `export` shows cards that did not exist yet on the
+  shown day as a grey wedge with its own legend entry.
+
 ## [1.0.0] - 2026-10-25
 
 First release.
@@ -27,5 +41,6 @@ First release.
   `--fps`, `--background`, `--from` and `--until`.
 - `--version` / `-V` prints the installed version.
 
-[Unreleased]: https://github.com/TheComamba/ankivis/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/TheComamba/ankivis/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/TheComamba/ankivis/compare/v1.0.0...v2.0.0
 [1.0.0]: https://github.com/TheComamba/ankivis/releases/tag/v1.0.0

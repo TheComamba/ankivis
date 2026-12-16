@@ -94,13 +94,27 @@ transparent background. It is 800×800 px by default; `--size` (`-s`) sets anoth
 height in pixels (at least 100), and the whole layout including text scales with it. Each card
 is a slice; cards are sorted by interval, so the colours
 form a gradient: red (≤ 1 day) → orange → yellow → green → blue (≥ 2 years), on a log scale.
-Cards that exist but have not been learned yet are transparent. A legend below the pie shows
+Cards that have not been learned yet are transparent. A legend below the pie shows
 the colours of representative intervals (1 day, 1 week, 1 month, 3 months, 1 year, 2 years,
 unlearned).
+
+`--total` sets what the whole pie stands for:
+
+* `deck` (default): all cards that are in the deck now. Cards created after the shown day
+  count as unlearned, so the pie fills up towards today's deck.
+* `created`: only the cards of the deck that had been created by the end of the shown day.
+
+In both modes, only cards that are in the deck now count: deleted cards and cards moved to
+another deck are left out, also for days when they were still there. Anki does not record
+when that happened. With `--total deck`, `--shade-not-created` shows the cards that did not
+exist yet on the shown day as a grey wedge after the unlearned ones, with its own legend
+entry.
 
 ```sh
 _scripts/run.sh chart --deck Spanish                            # today → ./YYYY-MM-DD.png
 _scripts/run.sh chart --deck Spanish --date 2024-03-10 --out spanish.png
+_scripts/run.sh chart --deck Spanish --date 2024-03-10 --total created
+_scripts/run.sh chart --deck Spanish --date 2024-03-10 --shade-not-created
 ```
 
 ### Daily images
@@ -112,10 +126,18 @@ Days whose image already exists are skipped, so running the command again only a
 days. To re-render a day, delete its image. `--size` works as for `chart`; since all frames of a
 video must have the same size, delete existing images before exporting with a different size.
 
+`--total` and `--shade-not-created` work as for `chart`. The export writes them to
+`.ankivis-export.json` in the output directory, and with `--total deck` also the number of
+cards in the deck. If a later run differs, e.g. because cards were added to the deck since,
+it stops with an error instead of adding frames that do not match the existing ones. Delete
+the images (or use another directory) to re-render them all. Images without this file are
+from ankivis 1.0, which counted like `--total created`.
+
 ```sh
 _scripts/run.sh export --deck Spanish --out frames/                     # up to yesterday
 _scripts/run.sh export --deck Spanish --out frames/ --until 2024-03-10
 _scripts/run.sh export --deck Spanish --out frames/ --size 1080         # 1080×1080 px
+_scripts/run.sh export --deck Spanish --out frames/ --shade-not-created
 ```
 
 ### Video

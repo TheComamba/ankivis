@@ -11,8 +11,16 @@ from ankivis import __version__
 from ankivis.chart import DEFAULT_SIZE, MIN_SIZE, render_pie
 from ankivis.db import ProfileError, default_collection_path, open_collection
 from ankivis.decks import Deck, deck_ids, find_deck, format_deck_list, list_decks, pick_deck
-from ankivis.export import days_to_export, export_days
-from ankivis.history import format_interval, intervals_at, largest_intervals
+from ankivis.export import (
+    ExportSettings,
+    SettingsMismatchError,
+    TotalMode,
+    days_to_export,
+    export_days,
+    export_settings,
+    prepare_output,
+)
+from ankivis.history import deck_card_count, format_interval, intervals_at, largest_intervals
 from ankivis.video import (
     DEFAULT_BACKGROUND,
     DEFAULT_FPS,
@@ -72,6 +80,32 @@ SizeOption = Annotated[
         help="Width and height of the square image in pixels. Everything scales with it.",
     ),
 ]
+
+TotalOption = Annotated[
+    TotalMode,
+    typer.Option(
+        "--total",
+        help="What the whole pie stands for. deck: all cards that are in the deck now, so "
+        "cards created later count as unlearned. created: only the cards created by the end "
+        "of the shown day. Deleted cards and cards moved to other decks never count.",
+        case_sensitive=False,
+    ),
+]
+ShadeOption = Annotated[
+    bool,
+    typer.Option(
+        "--shade-not-created",
+        help="Show cards that were not created yet on the shown day as a grey wedge instead "
+        "of as unlearned. Needs --total deck.",
+    ),
+]
+
+
+def _settings_or_exit(total: TotalMode, shade: bool) -> None:
+    try:
+        ExportSettings(total=total, shade_not_created=shade)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc), param_hint="'--shade-not-created'") from exc
 
 
 def _print_version(value: bool) -> None:
@@ -163,13 +197,14 @@ def _deck_intervals(
     deck: str | None,
     subdecks: bool,
     target: date,
-) -> tuple[Deck, dict[int, float | None]]:
+) -> tuple[Deck, dict[int, float | None], int]:
+    """Selected deck, its intervals on *target*, and the number of cards in the deck now."""
     conn = _open(collection, profile)
     try:
         all_decks = list_decks(conn)
         selected = select_deck(all_decks, deck)
         ids = deck_ids(all_decks, selected, include_subdecks=subdecks)
-        return selected, intervals_at(conn, ids, target)
+        return selected, intervals_at(conn, ids, target), deck_card_count(conn, ids)
     finally:
         conn.close()
 
@@ -185,7 +220,7 @@ def intervals_command(
 ) -> None:
     """Print the cards with the largest intervals on a specific date (default: today)."""
     target = on.date() if on is not None else _today()
-    selected, intervals = _deck_intervals(collection, profile, deck, subdecks, target)
+    selected, intervals, _ = _deck_intervals(collection, profile, deck, subdecks, target)
     day = target.isoformat()
     largest = largest_intervals(intervals, top)
     if not largest:
@@ -215,12 +250,24 @@ def chart_command(
         ),
     ] = None,
     size: SizeOption = DEFAULT_SIZE,
+    total: TotalOption = TotalMode.DECK,
+    shade_not_created: ShadeOption = False,
 ) -> None:
     """Render the deck's intervals on a date (default: today) as a pie chart PNG."""
+    _settings_or_exit(total, shade_not_created)
     target = on.date() if on is not None else _today()
-    selected, intervals = _deck_intervals(collection, profile, deck, subdecks, target)
+    selected, intervals, deck_cards = _deck_intervals(collection, profile, deck, subdecks, target)
+    not_created = max(deck_cards - len(intervals), 0) if total == TotalMode.DECK else 0
     path = out if out is not None else Path(f"{target.isoformat()}.png")
-    render_pie(intervals, target, path, title=selected.name, size=size)
+    render_pie(
+        intervals,
+        target,
+        path,
+        title=selected.name,
+        size=size,
+        not_created=not_created,
+        shade_not_created=shade_not_created,
+    )
     typer.echo(f"Wrote {path}")
 
 
@@ -249,12 +296,17 @@ def export_command(
         ),
     ] = None,
     size: SizeOption = DEFAULT_SIZE,
+    total: TotalOption = TotalMode.DECK,
+    shade_not_created: ShadeOption = False,
 ) -> None:
     """Render one pie chart per day, from the first review up to --until (default: yesterday).
 
     Days whose image already exists are skipped, so the export can be resumed or updated.
     Existing images keep their size; delete them to re-render them with a different --size.
+    The --total mode, the deck's card count (for --total deck) and --shade-not-created are
+    recorded in the directory; if they change, the export stops instead of mixing images.
     """
+    _settings_or_exit(total, shade_not_created)
     today = _today()
     last = until.date() if until is not None else today - timedelta(days=1)
     if last > today:
@@ -265,14 +317,20 @@ def export_command(
         all_decks = list_decks(conn)
         selected = select_deck(all_decks, deck)
         ids = deck_ids(all_decks, selected, include_subdecks=subdecks)
+        settings = export_settings(conn, ids, total, shade_not_created)
         days = days_to_export(conn, ids, out, last)
         if days is None:
             typer.echo(f"No reviews in {selected.name}; nothing to export.")
             return
+        try:
+            prepare_output(out, settings)
+        except SettingsMismatchError as exc:
+            typer.echo(f"Error: {exc}", err=True)
+            raise typer.Exit(1) from exc
         if not days:
             typer.echo(f"All images in {out} are up to date.")
             return
-        paths = export_days(conn, ids, out, days, title=selected.name, size=size)
+        paths = export_days(conn, ids, out, days, title=selected.name, size=size, settings=settings)
         with typer.progressbar(paths, length=len(days), label="Rendering") as bar:
             for _ in bar:
                 pass

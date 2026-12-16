@@ -81,6 +81,18 @@ def intervals_at(
     return {int(cid): revlog_interval_days(ivl, rtype) for cid, ivl, rtype in rows}
 
 
+def deck_card_count(conn: sqlite3.Connection, deck_ids: Sequence[int]) -> int:
+    """Number of cards that are in *deck_ids* now, whenever they were created.
+
+    Deleted cards are no longer in the ``cards`` table, so they are never counted.
+    """
+    if not deck_ids:
+        return 0
+    condition, params = deck_filter(deck_ids)
+    (count,) = conn.execute(f"SELECT count(*) FROM cards AS c WHERE {condition}", params).fetchone()
+    return int(count)
+
+
 def largest_intervals(intervals: dict[int, float | None], n: int = 10) -> list[tuple[int, float]]:
     """Return the *n* ``(card_id, interval)`` pairs with the largest intervals.
 

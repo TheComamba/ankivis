@@ -8,6 +8,7 @@ import numpy as np
 from typer.testing import CliRunner
 
 from ankivis.cli import app
+from ankivis.export import ExportSettings, TotalMode, write_marker
 
 runner = CliRunner()
 
@@ -287,14 +288,14 @@ def test_chart_default_file_name(collection_path, tmp_path, monkeypatch):
 def test_export_writes_missing_days(collection_path, tmp_path, monkeypatch):
     _fill_reviews(collection_path)
     out = tmp_path / "frames"
-    out.mkdir()
+    write_marker(out, ExportSettings(TotalMode.DECK, deck_cards=12))
     (out / "2024-02-02.png").write_bytes(b"old")
     monkeypatch.setattr("ankivis.cli._today", lambda: date(2024, 2, 4))
     result = runner.invoke(
         app, ["export", "-c", str(collection_path), "-d", "Spanish", "--out", str(out)]
     )
     assert result.exit_code == 0, result.output
-    assert sorted(p.name for p in out.iterdir()) == [
+    assert sorted(p.name for p in out.glob("*.png")) == [
         "2024-02-01.png",
         "2024-02-02.png",
         "2024-02-03.png",
@@ -329,7 +330,7 @@ def test_export_until_option(collection_path, tmp_path, monkeypatch):
         ],
     )
     assert result.exit_code == 0, result.output
-    assert sorted(p.name for p in out.iterdir()) == ["2024-02-01.png", "2024-02-02.png"]
+    assert sorted(p.name for p in out.glob("*.png")) == ["2024-02-01.png", "2024-02-02.png"]
     assert "Wrote 2 images" in result.output
 
 
@@ -514,3 +515,115 @@ def test_module_is_executable():
     )
     assert result.returncode == 0
     assert "decks" in result.stdout
+
+
+# --- --total and --shade-not-created -----------------------------------------------------
+
+
+def _add_future_cards(path, n: int) -> None:
+    conn = sqlite3.connect(path)
+    for i in range(n):
+        conn.execute(
+            "INSERT INTO cards VALUES (?, ?, 1700000000002, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,"
+            " 0, 0, 0, '')",
+            (_ms(2024, 6, 1) + i, 100 + i),
+        )
+    conn.commit()
+    conn.close()
+
+
+def _chart_title(monkeypatch, args) -> str:
+    titles = []
+
+    def fake_render(intervals, day, path, title=None, size=None, **kwargs):
+        from ankivis.chart import build_figure
+
+        titles.append(build_figure(intervals, day, title, 200, **kwargs).texts[0].get_text())
+
+    monkeypatch.setattr("ankivis.cli.render_pie", fake_render)
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    return titles[0]
+
+
+def test_chart_counts_whole_deck_by_default(collection_path, tmp_path, monkeypatch):
+    _fill_reviews(collection_path)
+    _add_future_cards(collection_path, 4)
+    args = ["chart", "-c", str(collection_path), "-d", "Spanish", "--date", "2024-03-10"]
+    assert "16 cards, 12 learned (75%)" in _chart_title(monkeypatch, args)
+
+
+def test_chart_total_created(collection_path, tmp_path, monkeypatch):
+    _fill_reviews(collection_path)
+    _add_future_cards(collection_path, 4)
+    args = ["chart", "-c", str(collection_path), "-d", "Spanish", "--date", "2024-03-10"]
+    title = _chart_title(monkeypatch, [*args, "--total", "created"])
+    assert "12 cards, 12 learned (100%)" in title
+
+
+def test_chart_shade_not_created(collection_path, tmp_path):
+    _fill_reviews(collection_path)
+    _add_future_cards(collection_path, 4)
+    out = tmp_path / "x.png"
+    result = runner.invoke(
+        app,
+        [
+            "chart",
+            "-c",
+            str(collection_path),
+            "-d",
+            "Spanish",
+            "--date",
+            "2024-03-10",
+            "--shade-not-created",
+            "--out",
+            str(out),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert out.exists()
+
+
+def test_shade_needs_total_deck(collection_path, tmp_path):
+    for command in (["chart"], ["export", "--out", str(tmp_path / "f")]):
+        result = runner.invoke(
+            app,
+            [
+                *command,
+                "-c",
+                str(collection_path),
+                "-d",
+                "Spanish",
+                "--total",
+                "created",
+                "--shade-not-created",
+            ],
+        )
+        assert result.exit_code != 0
+        assert "--total deck" in result.output
+
+
+def test_export_refuses_changed_settings(collection_path, tmp_path, monkeypatch):
+    _fill_reviews(collection_path)
+    out = tmp_path / "frames"
+    monkeypatch.setattr("ankivis.cli._today", lambda: date(2024, 2, 3))
+    args = ["export", "-c", str(collection_path), "-d", "Spanish", "--out", str(out)]
+    assert runner.invoke(app, args).exit_code == 0
+    result = runner.invoke(app, [*args, "--total", "created"])
+    assert result.exit_code == 1
+    assert "Delete the images" in result.output
+    assert sorted(p.name for p in out.glob("*.png")) == ["2024-02-01.png", "2024-02-02.png"]
+
+
+def test_export_refuses_when_deck_changed(collection_path, tmp_path, monkeypatch):
+    _fill_reviews(collection_path)
+    out = tmp_path / "frames"
+    monkeypatch.setattr("ankivis.cli._today", lambda: date(2024, 2, 3))
+    args = ["export", "-c", str(collection_path), "-d", "Spanish", "--out", str(out)]
+    assert runner.invoke(app, args).exit_code == 0
+    _add_future_cards(collection_path, 1)
+    monkeypatch.setattr("ankivis.cli._today", lambda: date(2024, 2, 5))
+    result = runner.invoke(app, args)
+    assert result.exit_code == 1
+    assert "12 cards" in result.output
+    assert "13 cards" in result.output

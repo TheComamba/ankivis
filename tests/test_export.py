@@ -10,7 +10,23 @@ import matplotlib.image
 import pytest
 
 from ankivis.chart import DEFAULT_SIZE
-from ankivis.export import daily_intervals, export_days, export_missing, missing_days
+from ankivis.export import (
+    LEGACY_SETTINGS,
+    MARKER_FILE,
+    ExportSettings,
+    SettingsMismatchError,
+    TotalMode,
+    check_settings,
+    daily_intervals,
+    export_days,
+    export_missing,
+    export_settings,
+    has_images,
+    missing_days,
+    prepare_output,
+    read_marker,
+    write_marker,
+)
 from ankivis.history import intervals_at
 
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -61,12 +77,25 @@ class FakeRender:
     def __init__(self) -> None:
         self.calls: list[tuple[date, Path, dict, str | None]] = []
         self.sizes: list[int] = []
+        self.not_created: list[int] = []
+        self.shaded: list[bool] = []
 
-    def __call__(self, intervals, day, path, title=None, size=DEFAULT_SIZE):
+    def __call__(
+        self,
+        intervals,
+        day,
+        path,
+        title=None,
+        size=DEFAULT_SIZE,
+        not_created=0,
+        shade_not_created=False,
+    ):
         path = Path(path)
         path.write_bytes(b"png")
         self.calls.append((day, path, dict(intervals), title))
         self.sizes.append(size)
+        self.not_created.append(not_created)
+        self.shaded.append(shade_not_created)
         return path
 
     @property
@@ -159,11 +188,13 @@ def test_export_range_first_review_to_last_day(conn, out_dir):
     expected = _days(date(2024, 3, 1), date(2024, 3, 5))
     assert render.days == expected
     assert written == [out_dir / f"{day.isoformat()}.png" for day in expected]
-    assert sorted(p.name for p in out_dir.iterdir()) == [f"{d.isoformat()}.png" for d in expected]
+    pngs = sorted(p.name for p in out_dir.glob("*.png"))
+    assert pngs == [f"{d.isoformat()}.png" for d in expected]
 
 
 def test_export_skips_existing_files(conn, out_dir):
     _history(conn)
+    write_marker(out_dir, export_settings(conn, [DECK, SUBDECK]))
     (out_dir / "2024-03-02.png").write_bytes(b"old")
     (out_dir / "2024-03-04.png").write_bytes(b"old")
     render = FakeRender()
@@ -245,7 +276,7 @@ def test_export_days_yields_each_path_lazily(conn, out_dir):
 def test_export_failed_render_leaves_no_file(conn, out_dir):
     _history(conn)
 
-    def broken(intervals, day, path, title=None, size=DEFAULT_SIZE):
+    def broken(intervals, day, path, **kwargs):
         Path(path).write_bytes(b"partial")
         raise RuntimeError("boom")
 
@@ -281,3 +312,125 @@ def test_export_with_real_renderer_and_custom_size(conn, out_dir):
     _history(conn)
     written = export_missing(conn, [DECK], out_dir, date(2024, 3, 1), tz=BERLIN, size=240)
     assert matplotlib.image.imread(written[0]).shape == (240, 240, 4)
+
+
+# --- total mode and not-yet-created cards ------------------------------------------------
+
+
+def test_export_counts_whole_deck_by_default(conn, out_dir):
+    _history(conn)  # DECK + SUBDECK hold 4 cards, the last created after the range
+    render = FakeRender()
+    export_missing(conn, [DECK, SUBDECK], out_dir, date(2024, 3, 3), tz=BERLIN, render=render)
+    existing = [len(intervals) for _, _, intervals, _ in render.calls]
+    assert existing == [1, 2, 3]
+    assert render.not_created == [3, 2, 1]
+    assert render.shaded == [False, False, False]
+
+
+def test_export_total_created_has_no_missing_cards(conn, out_dir):
+    _history(conn)
+    render = FakeRender()
+    settings = export_settings(conn, [DECK, SUBDECK], TotalMode.CREATED)
+    export_missing(
+        conn,
+        [DECK, SUBDECK],
+        out_dir,
+        date(2024, 3, 3),
+        tz=BERLIN,
+        render=render,
+        settings=settings,
+    )
+    assert render.not_created == [0, 0, 0]
+
+
+def test_export_passes_shading(conn, out_dir):
+    _history(conn)
+    render = FakeRender()
+    settings = export_settings(conn, [DECK], shade_not_created=True)
+    export_missing(
+        conn, [DECK], out_dir, date(2024, 3, 2), tz=BERLIN, render=render, settings=settings
+    )
+    assert render.shaded == [True, True]
+
+
+def test_export_settings_counts_cards_only_for_deck_mode(conn):
+    _history(conn)
+    assert export_settings(conn, [DECK, SUBDECK]) == ExportSettings(TotalMode.DECK, 4)
+    assert export_settings(conn, [DECK], TotalMode.CREATED) == ExportSettings(TotalMode.CREATED)
+
+
+def test_shading_requires_deck_mode():
+    with pytest.raises(ValueError, match="--total deck"):
+        ExportSettings(TotalMode.CREATED, shade_not_created=True)
+
+
+# --- marker file -------------------------------------------------------------------------
+
+
+def test_marker_round_trip(out_dir):
+    settings = ExportSettings(TotalMode.DECK, 42, shade_not_created=True)
+    path = write_marker(out_dir, settings)
+    assert path == out_dir / MARKER_FILE
+    assert read_marker(out_dir) == settings
+
+
+def test_read_marker_missing_or_broken(out_dir):
+    assert read_marker(out_dir) is None
+    (out_dir / MARKER_FILE).write_text("not json")
+    assert read_marker(out_dir) is None
+    (out_dir / MARKER_FILE).write_text('{"total": "bogus"}')
+    assert read_marker(out_dir) is None
+
+
+def test_has_images_only_counts_dated_pngs(out_dir):
+    assert not has_images(out_dir / "missing")
+    (out_dir / "progress.png").write_bytes(b"x")
+    (out_dir / "20240301.png").write_bytes(b"x")
+    assert not has_images(out_dir)
+    (out_dir / "2024-03-01.png").write_bytes(b"x")
+    assert has_images(out_dir)
+
+
+def test_check_settings_without_images_always_passes(out_dir):
+    write_marker(out_dir, ExportSettings(TotalMode.DECK, 3))
+    check_settings(out_dir, ExportSettings(TotalMode.CREATED))
+
+
+def test_images_without_marker_count_as_legacy(out_dir):
+    (out_dir / "2024-03-01.png").write_bytes(b"x")
+    check_settings(out_dir, LEGACY_SETTINGS)
+    with pytest.raises(SettingsMismatchError, match="--total created"):
+        check_settings(out_dir, ExportSettings(TotalMode.DECK, 3))
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        ExportSettings(TotalMode.DECK, 4),
+        ExportSettings(TotalMode.DECK, 3, shade_not_created=True),
+        ExportSettings(TotalMode.CREATED),
+    ],
+)
+def test_check_settings_rejects_changes(out_dir, changed):
+    prepare_output(out_dir, ExportSettings(TotalMode.DECK, 3))
+    (out_dir / "2024-03-01.png").write_bytes(b"x")
+    check_settings(out_dir, ExportSettings(TotalMode.DECK, 3))
+    with pytest.raises(SettingsMismatchError):
+        check_settings(out_dir, changed)
+
+
+def test_export_stops_when_deck_grew(conn, out_dir):
+    _history(conn)
+    export_missing(conn, [DECK], out_dir, date(2024, 3, 2), tz=BERLIN, render=FakeRender())
+    add_card(conn, ms(2024, 3, 7))
+    conn.commit()
+    render = FakeRender()
+    with pytest.raises(SettingsMismatchError, match="3 cards"):
+        export_missing(conn, [DECK], out_dir, date(2024, 3, 4), tz=BERLIN, render=render)
+    assert render.calls == []
+
+
+def test_export_writes_marker(conn, out_dir):
+    _history(conn)
+    export_missing(conn, [DECK], out_dir, date(2024, 3, 2), tz=BERLIN, render=FakeRender())
+    assert read_marker(out_dir) == ExportSettings(TotalMode.DECK, 3)

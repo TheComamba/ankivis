@@ -3,7 +3,8 @@
 Short intervals are red, long ones blue; in between the colour runs through the rainbow
 (red → orange → yellow → green → blue, HSV hue 0° → 240°) on a logarithmic scale, so that
 the difference between 1 and 10 days is as visible as the one between 73 and 730 days.
-Unlearned cards (``None``) are fully transparent.
+Unlearned cards (``None``) are fully transparent. Cards that were not created yet on the
+shown day can optionally be shaded in a translucent grey (:data:`NOT_CREATED_COLOR`).
 """
 
 import colorsys
@@ -16,6 +17,7 @@ MAX_INTERVAL = 730  # days (2 years); at or above → blue
 MAX_HUE = 240.0  # degrees; blue
 
 TRANSPARENT: RGBA = (0.0, 0.0, 0.0, 0.0)
+NOT_CREATED_COLOR: RGBA = (0.6, 0.6, 0.6, 0.35)
 
 
 def interval_hue(ivl: float | None) -> float | None:

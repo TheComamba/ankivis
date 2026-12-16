@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from ankivis.history import (
+    deck_card_count,
     end_of_day_ms,
     first_review_date,
     format_interval,
@@ -267,3 +268,21 @@ def test_first_review_date_without_reviews_is_none(conn: sqlite3.Connection) -> 
     add_card(conn, ms(2024, 1, 1))
     assert first_review_date(conn, [DECK], BERLIN) is None
     assert first_review_date(conn, [], BERLIN) is None
+
+
+# --- deck_card_count ---------------------------------------------------------------------
+
+
+def test_deck_card_count_includes_future_cards(conn: sqlite3.Connection) -> None:
+    add_card(conn, ms(2024, 3, 1))
+    add_card(conn, ms(2030, 1, 1))
+    add_card(conn, ms(2024, 3, 2), SUBDECK)
+    add_card(conn, ms(2024, 3, 3), FILTERED, odid=DECK)
+    add_card(conn, ms(2024, 3, 4), OTHER)
+    assert deck_card_count(conn, [DECK]) == 3
+    assert deck_card_count(conn, [DECK, SUBDECK]) == 4
+
+
+def test_deck_card_count_without_decks(conn: sqlite3.Connection) -> None:
+    add_card(conn, ms(2024, 3, 1))
+    assert deck_card_count(conn, []) == 0
