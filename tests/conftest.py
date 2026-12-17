@@ -4,11 +4,17 @@ Tests never touch a real Anki collection.
 """
 
 import json
+import os
 import sqlite3
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+
+# Typer forces styled terminal output when it detects CI (GITHUB_ACTIONS) or FORCE_COLOR. Force it
+# everywhere, so that local test runs see the same output as CI. Typer reads this on import, and
+# pytest loads this file before the test modules import ankivis.cli.
+os.environ["FORCE_COLOR"] = "1"
 
 # (id, name with "::" separators) – deliberately unsorted, incl. a subdeck.
 DEFAULT_DECKS: list[tuple[int, str]] = [

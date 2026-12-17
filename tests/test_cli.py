@@ -1,3 +1,4 @@
+import re
 import sqlite3
 import subprocess
 import sys
@@ -11,6 +12,13 @@ from ankivis.cli import app
 from ankivis.export import ExportSettings, TotalMode, write_marker
 
 runner = CliRunner()
+
+ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _plain(text: str) -> str:
+    """Remove ANSI styling, which Typer adds when it thinks it runs in a terminal (e.g. in CI)."""
+    return ANSI_ESCAPE.sub("", text)
 
 
 def test_version_option_prints_version():
@@ -600,7 +608,7 @@ def test_shade_needs_total_deck(collection_path, tmp_path):
             ],
         )
         assert result.exit_code != 0
-        assert "--total deck" in result.output
+        assert "--total deck" in _plain(result.output)
 
 
 def test_export_refuses_changed_settings(collection_path, tmp_path, monkeypatch):
